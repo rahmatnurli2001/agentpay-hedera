@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentPay — Hedera Testnet</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; }
+  #log { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; min-height: 240px; white-space: pre-wrap; }
+  #log .user { color: #0b5cad; } #log .agent { color: #111; }
+  form { display: flex; gap: .5rem; margin-top: 1rem; }
+  input { flex: 1; padding: .6rem; font-size: 1rem; }
+  button { padding: .6rem 1rem; font-size: 1rem; cursor: pointer; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<h1>AgentPay</h1>
+<p><small>Agen pembayaran otonom di Hedera Testnet — ETHGlobal Agentic Markets. Setiap jawaban harga dibayar sendiri oleh agen (0,01 HBAR via x402) dan tercatat on-chain.</small></p>
+<div id="log"></div>
+<form id="f">
+  <input id="q" autocomplete="off" placeholder="Berapa harga HBAR sekarang?">
+  <button>Kirim</button>
+</form>
+<p><small><a href="/dashboard">Dashboard pembayaran</a> · <a href="/health">Health</a></small></p>
+<script>
+const log = document.getElementById('log');
+const AGENT = location.hostname === 'localhost' ? 'http://localhost:3002' : '';
+function add(cls, text) {
+  const d = document.createElement('div');
+  d.className = cls; d.textContent = text;
+  log.appendChild(d); log.scrollTop = log.scrollHeight;
+}
+add('agent', 'Halo! Saya AgentPay. Tanya harga HBAR, saldo, atau minta jadwalkan pembayaran.');
+document.getElementById('f').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const q = document.getElementById('q');
+  const msg = q.value.trim(); if (!msg) return;
+  add('user', 'Anda: ' + msg); q.value = '';
+  add('agent', 'AgentPay: sedang memproses…');
+  try {
+    const res = await fetch(AGENT + '/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: msg }) });
+    const data = await res.json();
+    log.lastChild.textContent = 'AgentPay: ' + (data.text || data.error || '(kosong)');
+    if (data.toolCalls?.length) add('agent', '[tools: ' + data.toolCalls.join(', ') + ']');
+  } catch (err) {
+    log.lastChild.textContent = 'AgentPay: gagal terhubung ke agen (' + err.message + '). Pastikan agent jalan di port 3002.';
+  }
+});
+</script>
+</body>
+</html>
