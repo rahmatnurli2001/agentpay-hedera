@@ -12,6 +12,7 @@ import { x402Facilitator } from "@x402/core/facilitator";
 import { ExactHederaScheme } from "@x402/hedera/exact/facilitator";
 import {
   createHederaClient,
+  createHederaPreflightTransfer,
   createHederaSignAndSubmitTransaction,
   createHederaVerifyPayerSignature,
   toFacilitatorHederaSigner,
@@ -27,10 +28,20 @@ if (!feePayerId || !feePayerKey) {
 const signer = toFacilitatorHederaSigner({
   getAddresses: () => [feePayerId],
   signAndSubmitTransaction: createHederaSignAndSubmitTransaction(
-    (network) => createHederaClient(network),
+    // Pin the settlement client to one real testnet node IP. This VM's DNS
+    // sinkholes *.testnet.hedera.com to the CGNAT proxy, so the default
+    // Client.forTestnet() inside createHederaClient can never reach a node.
+    // (Same root cause as shared/hedera.js; see BUILD-REPORT ~08:00 WIB.)
+    // Override with HEDERA_NODE_URL if this node ever goes away.
+    (network) => createHederaClient(network, process.env.HEDERA_NODE_URL ?? "34.94.106.61:50211"),
     PrivateKey.fromStringECDSA(feePayerKey),
   ),
   verifyPayerSignature: createHederaVerifyPayerSignature(),
+  // Required by the exact scheme's verify() Phase 6. Without it, verify
+  // throws and every payment fails with
+  // invalid_exact_hedera_payload_preflight_failed. Mirror-Node backed
+  // (REST works from this VM, unlike consensus gRPC).
+  preflightTransfer: createHederaPreflightTransfer(),
 });
 
 const facilitator = new x402Facilitator().register(
@@ -54,8 +65,10 @@ app.post("/verify", async (req, res) => {
 app.post("/settle", async (req, res) => {
   try {
     const result = await facilitator.settle(req.body.paymentPayload, req.body.paymentRequirements);
+    console.error("[settle] result:", JSON.stringify(result));
     res.json(result);
   } catch (err) {
+    console.error("[settle] threw:", err);
     res.status(400).json({ success: false, error: err.message });
   }
 });

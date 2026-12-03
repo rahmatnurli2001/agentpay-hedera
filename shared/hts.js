@@ -2,11 +2,12 @@
 // for every completed x402 payment (demo of tokenization on HTS).
 // Treasury = operator (agent account). Supply type INFINITE, 0 decimals.
 import {
-  SupplyType,
+  Hbar,
   TokenAssociateTransaction,
   TokenCreateTransaction,
   TokenMintTransaction,
-  TokenTransferTransaction,
+  TokenSupplyType,
+  TransferTransaction,
 } from "@hiero-ledger/sdk";
 import { getClient, getOperator } from "./hedera.js";
 
@@ -19,7 +20,12 @@ export async function createPayToken(name = "AgentPay Receipt", symbol = "PAY") 
     .setTreasuryAccountId(operator.id)
     .setInitialSupply(0)
     .setDecimals(0)
-    .setSupplyType(SupplyType.Infinite)
+    .setSupplyType(TokenSupplyType.Infinite)
+    // SDK default max fee is 30 HBAR; our funded accounts hold ~10 HBAR each,
+    // and the network rejects the tx outright if max fee > payer balance.
+    // Real TokenCreate fee is ~$1 (~20 HBAR at the current ~$0.05/HBAR rate),
+    // so the operator must first be funded by consolidating the test accounts.
+    .setMaxTransactionFee(new Hbar(24))
     .execute(client);
   const receipt = await tx.getReceipt(client);
   client.close();
@@ -50,7 +56,7 @@ export async function mintReceipt(tokenId, amount = 1) {
 export async function transferReceipt(tokenId, toAccountId, amount = 1) {
   const client = getClient();
   const operator = getOperator();
-  const tx = await new TokenTransferTransaction()
+  const tx = await new TransferTransaction()
     .addTokenTransfer(tokenId, operator.id, -amount)
     .addTokenTransfer(tokenId, toAccountId, amount)
     .execute(client);

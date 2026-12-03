@@ -24,6 +24,12 @@ function getPaidFetch() {
   });
   cachedFetch = wrapFetchWithPaymentFromConfig(fetch, {
     schemes: [{ network: "hedera:testnet", client: new ExactHederaScheme(signer) }],
+    // HBAR (asset 0.0.0) is NOT a default asset for hedera:testnet (the
+    // default is USDC), so the client's spend controls reject the payment
+    // unless HBAR is explicitly allowed here.
+    spendControls: {
+      allowedAssets: [{ network: "hedera:testnet", asset: "0.0.0", maxAmountPerPayment: "1000000" }],
+    },
   });
   return cachedFetch;
 }
@@ -102,7 +108,9 @@ export async function schedulePayment({ to, tinybar, memo }) {
 
 /** Verify a Hedera transaction id on the mirror node. */
 export async function checkReceipt(txId) {
-  const tx = await waitForTx(txId, 30000);
+  // Mirror indexing of a fresh tx can lag 30-60s; don't fail the smoke
+  // test on a short wait.
+  const tx = await waitForTx(txId, 90000);
   return {
     txId,
     status: tx.result,
