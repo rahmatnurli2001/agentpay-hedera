@@ -13,7 +13,7 @@ import "dotenv/config";
 import express from "express";
 import { z } from "zod";
 import { getClient, getOperator } from "../shared/hedera.js";
-import { payService, getBalances, schedulePayment, checkReceipt } from "./tools.js";
+import { payService, getBalances, schedulePayment, checkReceipt, swapHbarForSauce } from "./tools.js";
 
 const AGENT_PORT = Number(process.env.AGENT_PORT ?? 3002);
 const SERVICE_URL = process.env.SERVICE_URL ?? "http://localhost:3000";
@@ -24,6 +24,7 @@ Rules:
 - When the user asks for the HBAR price (or any live market data), call pay_service to buy the quote from the paid x402 service (0.01 HBAR). Never invent a price.
 - After paying, report the price AND the Hedera transaction id with its HashScan testnet link (https://hashscan.io/testnet/transaction/<txId>), plus the HCS audit entry and PAY receipt token when present.
 - When the user asks to schedule a payment, call schedule_payment with the recipient account id and amount in tinybars (1 HBAR = 100,000,000 tinybars).
+- When the user asks for a DeFi action — swap, trade, tukar, or buy SAUCE — call swap_hbar_for_sauce with the HBAR amount (default 0.1 testnet HBAR). This is a real swap on SaucerSwap V1 testnet (HBAR -> SAUCE). Decide the amount yourself if the user does not state one (never more than 0.5 HBAR per swap without being asked). After swapping, report the SAUCE received AND the Hedera transaction id with its HashScan testnet link, plus the HCS audit entry.
 - When the user asks for a balance, call get_balances.
 - When the user asks to verify a transaction, call check_receipt with the tx id.
 - Never touch mainnet. Never reveal private keys. All amounts are Hedera Testnet HBAR (no real value).`;
@@ -102,12 +103,20 @@ async function initLlm() {
     inputSchema: z.object({ txId: z.string() }),
     execute: async ({ txId }) => checkReceipt(txId),
   });
+  const swapHbarForSauceTool = tool({
+    description:
+      "DeFi action: swap HBAR for SAUCE on SaucerSwap V1 testnet (real on-chain swap, 0.1 testnet HBAR by default). Returns the SAUCE received plus the on-chain swap transaction id, HashScan link and HCS audit entry.",
+    inputSchema: z.object({
+      hbarAmount: z.number().default(0.1).describe("HBAR amount to swap (testnet, max 0.5 unless the user asks for more)"),
+    }),
+    execute: async ({ hbarAmount }) => swapHbarForSauce(hbarAmount),
+  });
 
   llm = {
     generateText,
     stepCountIs,
     model: makeModel(),
-    tools: { ...toolkit.getTools(), pay_service: payServiceTool, get_balances: getBalancesTool, schedule_payment: schedulePaymentTool, check_receipt: checkReceiptTool },
+    tools: { ...toolkit.getTools(), pay_service: payServiceTool, get_balances: getBalancesTool, schedule_payment: schedulePaymentTool, check_receipt: checkReceiptTool, swap_hbar_for_sauce: swapHbarForSauceTool },
   };
   console.log(`LLM ready: ${modelId} + Hedera Agent Kit (${Object.keys(llm.tools).length} tools)`);
 }
@@ -117,6 +126,15 @@ async function ruleBased(message) {
   if (m.includes("harga") || m.includes("price") || m.includes("hbars") || m.includes("hbar")) {
     const paid = await payService();
     return formatPaidAnswer(paid);
+  }
+  if (m.includes("swap") || m.includes("tukar") || m.includes("sauce") || m.includes("defi")) {
+    const swapped = await swapHbarForSauce(0.1);
+    return [
+      `Swap DeFi selesai: 0,1 HBAR -> ${swapped.sauceReceived} SAUCE di SaucerSwap V1 (testnet).`,
+      `Tx: ${swapped.txId}`,
+      `HashScan: ${swapped.hashscan}`,
+      swapped.hcsTxId ? `Audit HCS: ${swapped.hcsTxId}` : null,
+    ].filter(Boolean).join("\n");
   }
   if (m.includes("saldo") || m.includes("balance")) {
     const b = await getBalances();

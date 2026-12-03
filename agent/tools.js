@@ -11,6 +11,7 @@ import { AccountId, PrivateKey, ScheduleCreateTransaction, TransferTransaction, 
 import { getClient, getOperator, getBalanceTinybar, hashscanTx, waitForTx } from "../shared/hedera.js";
 import { logPayment } from "../shared/hcs.js";
 import { mintReceipt, transferReceipt } from "../shared/hts.js";
+import { swapHbarForSauce as doSwapHbarForSauce } from "../shared/saucerswap.js";
 
 const SERVICE_URL = process.env.SERVICE_URL ?? "http://localhost:3000";
 const PRICE_TINYBAR = Number(process.env.PRICE_TINYBAR ?? 1_000_000);
@@ -104,6 +105,21 @@ export async function schedulePayment({ to, tinybar, memo }) {
     hashscan: hashscanTx(tx.transactionId.toString()),
     status: receipt.status.toString(),
   };
+}
+
+/** DeFi action: swap HBAR for SAUCE on SaucerSwap V1 testnet, then audit-log. */
+export async function swapHbarForSauce(hbarAmount = 0.1) {
+  const tinybar = Math.round(hbarAmount * 1e8);
+  const entry = await doSwapHbarForSauce(tinybar);
+  // Audit trail on HCS (best effort — never fail the answer on logging).
+  const topicId = process.env.HCS_TOPIC_ID;
+  if (topicId && entry.txId) {
+    try {
+      const logged = await logPayment(topicId, entry);
+      entry.hcsTxId = logged.txId;
+    } catch (err) { entry.hcsError = err.message; }
+  }
+  return entry;
 }
 
 /** Verify a Hedera transaction id on the mirror node. */
