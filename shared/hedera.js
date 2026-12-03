@@ -1,6 +1,6 @@
 // Shared Hedera testnet client setup (Hiero SDK 2.91.0).
 // Operator = agent account (ECDSA). All testnet only, no real value.
-import { AccountId, Client, PrivateKey } from "@hiero-ledger/sdk";
+import { AccountId, Client, LedgerId, PrivateKey } from "@hiero-ledger/sdk";
 import "dotenv/config";
 
 export function getOperator() {
@@ -45,6 +45,10 @@ const TESTNET_NODE_IPS = {
 /** Client with the given operator (defaults to agent operator). */
 export function getClient(operator = getOperator()) {
   const client = Client.forNetwork(TESTNET_NODE_IPS);
+  // forNetwork() with a custom map leaves ledgerId unset; HederaAgentAPI
+  // (Agent Kit) requires it ("Client must be connected to a network").
+  // forTestnet() sets this same value — the IP map above is the testnet map.
+  client.setLedgerId(LedgerId.TESTNET);
   client.setOperator(operator.id, operator.key);
   // gRPC through this VM's egress is very slow (~100s/tx); the SDK default
   // 10s grpcDeadline can never succeed here.

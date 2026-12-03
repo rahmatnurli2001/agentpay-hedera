@@ -6,6 +6,9 @@
 //   HTTP: POST /chat { "message": "..." }  (AGENT_PORT, default 3002)
 // Without GEMINI_API_KEY the agent still runs in rule-based mode (no LLM):
 // it detects price/schedule/balance intents by keyword and executes directly.
+// On this VM it can also use the local Gemini proxy (GEMINI_PROXY_URL,
+// default http://localhost:3100/v1beta) which carries the Vault-stored key
+// via surrogate exchange, so the raw key never enters this process or .env.
 import "dotenv/config";
 import express from "express";
 import { z } from "zod";
@@ -27,13 +30,38 @@ Rules:
 
 let llm = null; // { generateText, model, hederaTools } or null (rule-based fallback)
 
+// gemini-2.0-flash is retired (Gemini API 404, verified 3 Des 2026).
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+
 async function initLlm() {
-  if (!process.env.GEMINI_API_KEY) {
-    console.log("No GEMINI_API_KEY — running in rule-based mode (no LLM).");
-    return;
+  const modelId = process.env.GEMINI_MODEL ?? DEFAULT_MODEL;
+  let makeModel = null;
+  if (process.env.GEMINI_API_KEY) {
+    const { google } = await import("@ai-sdk/google");
+    makeModel = () => google(modelId);
+    console.log("LLM key: direct GEMINI_API_KEY (repo/PC path).");
+  } else {
+    // VM path: the raw key lives only in the Muse Secure Vault (custom.gemini).
+    // A localhost proxy (custom.gemini/bin/gemini_proxy.py, port 3100) attaches
+    // the key via surrogate exchange; the agent only sends a dummy key to
+    // localhost. See ~/workspace/custom-connectors/custom.gemini/CONNECTOR.md.
+    const proxyUrl = process.env.GEMINI_PROXY_URL ?? "http://localhost:3100/v1beta";
+    try {
+      const probe = await fetch(`${proxyUrl}/models`, {
+        headers: { "x-goog-api-key": "proxy-check" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!probe.ok) throw new Error(`proxy probe HTTP ${probe.status}`);
+      const { createGoogleGenerativeAI } = await import("@ai-sdk/google");
+      const proxyProvider = createGoogleGenerativeAI({ apiKey: "via-local-proxy", baseURL: proxyUrl });
+      makeModel = () => proxyProvider(modelId);
+      console.log(`LLM key: local Gemini proxy at ${proxyUrl} (Vault key, never in .env).`);
+    } catch (err) {
+      console.log(`No GEMINI_API_KEY and Gemini proxy unreachable (${err.message}) — rule-based mode.`);
+      return;
+    }
   }
   const { generateText, tool, stepCountIs } = await import("ai");
-  const { google } = await import("@ai-sdk/google");
   const { HederaAIToolkit } = await import("@hashgraph/hedera-agent-kit-ai-sdk");
   const { coreTokenPlugin, coreAccountPlugin, coreConsensusPlugin } = await import(
     "@hashgraph/hedera-agent-kit/plugins"
@@ -78,10 +106,10 @@ async function initLlm() {
   llm = {
     generateText,
     stepCountIs,
-    model: google(process.env.GEMINI_MODEL ?? "gemini-2.0-flash"),
+    model: makeModel(),
     tools: { ...toolkit.getTools(), pay_service: payServiceTool, get_balances: getBalancesTool, schedule_payment: schedulePaymentTool, check_receipt: checkReceiptTool },
   };
-  console.log(`LLM ready: ${process.env.GEMINI_MODEL ?? "gemini-2.0-flash"} + Hedera Agent Kit (${Object.keys(llm.tools).length} tools)`);
+  console.log(`LLM ready: ${modelId} + Hedera Agent Kit (${Object.keys(llm.tools).length} tools)`);
 }
 
 async function ruleBased(message) {
@@ -138,6 +166,16 @@ if (cliMessage) {
 // HTTP mode (chat UI posts here).
 const app = express();
 app.use(express.json());
+// CORS: the chat UI is served from the resource server (port 3000) while
+// this agent API runs on 3002 — browsers block the cross-origin POST
+// without these headers (demo fix, 3 Des 2026).
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
 app.post("/chat", async (req, res) => {
   try {
     const out = await answer(String(req.body?.message ?? ""));

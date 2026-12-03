@@ -41,7 +41,9 @@ try {
   }
 } catch { /* start empty */ }
 
-const facilitatorClient = new HTTPFacilitatorClient({ url: FACILITATOR_URL });
+// Facilitator verify/settle do gRPC to Hedera; this VM's egress is very slow
+// (~100s/tx), so the 90s default times out. 240s matches shared/hedera.js.
+const facilitatorClient = new HTTPFacilitatorClient({ url: FACILITATOR_URL, timeoutMs: 240000 });
 const resourceServer = new x402ResourceServer(facilitatorClient).register(
   "hedera:*",
   new ExactHederaScheme(),
